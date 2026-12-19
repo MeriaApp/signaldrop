@@ -151,13 +151,13 @@ final class SignalDropApp: NSObject, NSApplicationDelegate {
         }
 
         // Network monitor
-        networkMonitor.onInternetStatusChanged = { [weak self] reachable, overEthernet in
+        networkMonitor.onInternetStatusChanged = { [weak self] change in
             guard let self else { return }
-            self.menuBar.updateInternetStatus(reachable: reachable)
+            self.menuBar.updateInternetStatus(reachable: change.reachable)
             // An Ethernet outage is reported once, through onWiredChange.
-            guard !overEthernet else { return }
+            guard !change.overEthernet else { return }
 
-            if !reachable {
+            if !change.reachable {
                 let wifiState = self.wifiMonitor.currentState()
                 let currentSSID = wifiState.ssid
 
@@ -166,12 +166,14 @@ final class SignalDropApp: NSObject, NSApplicationDelegate {
                 self.startDeadNetworkTimer()
                 #endif
 
-                // If WiFi is still connected when internet drops, that's
-                // strong signal it's an ISP-side outage (not a local WiFi issue).
-                let details: String? = wifiState.isConnected ? NetworkMonitor.ispOutageCause : nil
+                // With WiFi up and a working route, an internet that stops
+                // answering points past the local network, to the ISP. Without
+                // a route the problem is local, so the ISP isn't blamed.
+                let cause = change.hasRoute ? NetworkMonitor.ispOutageCause : NetworkMonitor.noAccessCause
+                let details: String? = wifiState.isConnected ? cause : nil
 
-                self.lastInternetLostAt = Date()
-                let event = WiFiEvent(type: .internetLost, ssid: currentSSID, details: details)
+                self.lastInternetLostAt = change.since
+                let event = WiFiEvent(type: .internetLost, ssid: currentSSID, details: details, timestamp: change.since)
                 self.handleEvent(event)
             } else {
                 #if !APPSTORE
@@ -181,6 +183,8 @@ final class SignalDropApp: NSObject, NSApplicationDelegate {
                 let details = self.lastInternetLostAt.map {
                     WiFiMonitor.formatOfflineDuration(Date().timeIntervalSince($0))
                 }
+                // An outage that's over can't be what caused a later drop.
+                self.lastInternetLostAt = nil
                 let event = WiFiEvent(
                     type: .internetRestored,
                     ssid: self.wifiMonitor.currentState().ssid,
@@ -239,9 +243,15 @@ final class SignalDropApp: NSObject, NSApplicationDelegate {
     @objc private func systemWillSleep(_ notification: Notification) {
         wifiMonitor.pauseForSleep()
         networkMonitor.systemWillSleep()
-        // Offline time that spans sleep can't be measured, so a wired outage
-        // still open at sleep closes on wake without a duration, as WiFi does.
+        // Offline time that spans sleep can't be measured, so an outage still
+        // open ends here in the record and closes on wake without a duration.
         ethernetLostAt = nil
+        lastInternetLostAt = nil
+        for isWired in Array(pendingDisconnectTimers.keys) {
+            cancelPendingDisconnect(isWired: isWired)
+        }
+        eventLog.log(WiFiEvent(type: .sleep))
+        eventLog.flush()
     }
 
     @objc private func systemDidWake(_ notification: Notification) {
@@ -466,6 +476,9 @@ final class SignalDropApp: NSObject, NSApplicationDelegate {
                 body: "WiFi radio enabled — searching for networks",
                 sound: false
             )
+
+        case .sleep:
+            break
         }
     }
 

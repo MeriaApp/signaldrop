@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.3.1 (build 11) — 2026-12-19
+
+Accuracy of the outage record, from reading the app's own log of
+2026-09-25 to 10-02.
+
+- A lost route only counts as losing the internet after 5 seconds, so
+  switching networks no longer logs an outage. The outage still starts
+  when the route was lost. Ethernet drops are reported at once, as before.
+- After a wake, nothing is judged for 30 seconds (was 10, and a route
+  change during that time bypassed it).
+- Going to sleep is recorded and ends any open outage, so hours asleep
+  aren't counted as downtime in the grade, History or the receipt. Rows
+  recorded by earlier versions are not changed.
+- "ISP outage suspected" needs a working route. WiFi without one now
+  reads "WiFi connected, no network access".
+- An outage that already ended no longer labels a later drop "Internet
+  went out first".
+- The text report names SignalDrop instead of Dropout.
+- Privacy manifest added.
+- `SignalDrop -outageSelfTest` (Debug) covers these through the real timers.
+
 ## 1.3.0 (build 10) — 2026-09-29
 
 Ethernet support, requested by a customer comparing an Ethernet-only Mac

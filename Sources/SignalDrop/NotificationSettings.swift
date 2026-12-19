@@ -122,6 +122,7 @@ final class NotificationSettings: ObservableObject {
         case .internetRestored:  typeEnabled = notifyInternetRestored
         case .powerOn:           typeEnabled = notifyPowerOn
         case .powerOff:          typeEnabled = notifyPowerOff
+        case .sleep:             typeEnabled = false
         }
         guard typeEnabled else { return false }
         if isInQuietHours(now: now) { return false }

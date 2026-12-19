@@ -69,6 +69,11 @@ final class EventLog {
         }
     }
 
+    /// Waits for logged events to reach the disk. Called before the Mac sleeps.
+    func flush() {
+        queue.sync {}
+    }
+
     // MARK: - Read
 
     func recentEvents(limit: Int = 10) -> [WiFiEvent] {
@@ -77,7 +82,7 @@ final class EventLog {
             guard let db else { return }
             let sql = """
                 SELECT id, timestamp, type, ssid, bssid, rssi, transmit_rate, details
-                FROM events ORDER BY timestamp DESC LIMIT ?
+                FROM events WHERE type != 'sleep' ORDER BY timestamp DESC LIMIT ?
                 """
             var stmt: OpaquePointer?
             guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return }

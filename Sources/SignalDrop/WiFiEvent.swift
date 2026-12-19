@@ -10,6 +10,9 @@ enum WiFiEventType: String, Codable {
     case internetRestored
     case powerOn
     case powerOff
+    /// The Mac went to sleep. Nothing can be measured until it wakes, so this
+    /// ends any outage that was open.
+    case sleep
 }
 
 struct WiFiEvent {
@@ -81,6 +84,8 @@ struct WiFiEvent {
             return "WiFi turned on"
         case .powerOff:
             return "WiFi turned off"
+        case .sleep:
+            return "Mac went to sleep"
         }
     }
 
@@ -94,6 +99,8 @@ struct WiFiEvent {
             return "arrow.triangle.swap"
         case .signalDegraded:
             return "exclamationmark.triangle.fill"
+        case .sleep:
+            return "moon.fill"
         }
     }
 
@@ -101,14 +108,14 @@ struct WiFiEvent {
         switch type {
         case .disconnected, .signalDegraded, .internetLost, .powerOff:
             return true
-        case .connected, .signalRecovered, .internetRestored, .powerOn, .ssidChanged:
+        case .connected, .signalRecovered, .internetRestored, .powerOn, .ssidChanged, .sleep:
             return false
         }
     }
 }
 
-/// A disconnect and the reconnect that ended it. `up` is nil while the outage
-/// is still open.
+/// A disconnect and what ended it: the reconnect, or the Mac going to sleep.
+/// `up` is nil while the outage is still open.
 struct OutagePair {
     let down: WiFiEvent
     let up: WiFiEvent?
@@ -118,6 +125,7 @@ extension WiFiEvent {
     /// Pairs each disconnect with the next reconnect on the same kind of
     /// connection, so a WiFi reconnect can't close an Ethernet outage or the
     /// reverse. A second disconnect before any reconnect replaces the first.
+    /// Sleep ends every open outage: time asleep isn't downtime.
     static func outagePairs(_ events: [WiFiEvent]) -> [OutagePair] {
         var pairs: [OutagePair] = []
         var open: [Bool: WiFiEvent] = [:]
@@ -129,6 +137,9 @@ extension WiFiEvent {
                 if let down = open.removeValue(forKey: event.isWired) {
                     pairs.append(OutagePair(down: down, up: event))
                 }
+            case .sleep:
+                pairs += open.values.map { OutagePair(down: $0, up: event) }
+                open.removeAll()
             default:
                 break
             }

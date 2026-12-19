@@ -147,7 +147,7 @@ final class ConnectionQuality {
         let now = Date()
         let start = now.addingTimeInterval(-Double(days) * 86400)
         let events = eventLog.eventsInRange(from: start, to: now)
-            .filter { $0.ssid == ssid }
+            .filter { $0.ssid == ssid || $0.type == .sleep }
 
         let threshold = notificationSettings.minDisconnectDurationSeconds
         let (totalDowntime, _, avgDowntime, disconnects) = computeDowntime(

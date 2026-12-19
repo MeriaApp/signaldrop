@@ -18,7 +18,7 @@ final class WebhookService {
     }
 
     func fire(event: WiFiEvent) {
-        let scriptName = scriptName(for: event.type)
+        guard let scriptName = scriptName(for: event.type) else { return }
         let scriptURL = hooksDir.appendingPathComponent(scriptName)
 
         guard FileManager.default.isExecutableFile(atPath: scriptURL.path) else { return }
@@ -56,7 +56,7 @@ final class WebhookService {
         }
     }
 
-    private func scriptName(for type: WiFiEventType) -> String {
+    private func scriptName(for type: WiFiEventType) -> String? {
         switch type {
         case .disconnected: return "on-disconnect.sh"
         case .connected: return "on-connect.sh"
@@ -67,6 +67,7 @@ final class WebhookService {
         case .internetRestored: return "on-internet-restored.sh"
         case .powerOn: return "on-power-on.sh"
         case .powerOff: return "on-power-off.sh"
+        case .sleep: return nil
         }
     }
 

@@ -17,6 +17,95 @@ if CommandLine.arguments.contains("-ethernetSelfTest") {
     exit(0)
 }
 
+// Network switches, sleep and real outages, through the real timers.
+// Run headless: `SignalDrop -outageSelfTest`.
+if CommandLine.arguments.contains("-outageSelfTest") {
+    runOutageSelfTest()
+    exit(0)
+}
+
+func runOutageSelfTest() {
+    var failures = 0
+    let timing = NetworkMonitor.Timing(
+        interval: 0.1, meteredInterval: 0.1, retryInterval: 0.1, offlineInterval: 0.1,
+        routeLossGrace: 0.4, wakeGrace: 1.0
+    )
+
+    func wait(_ seconds: TimeInterval) {
+        RunLoop.main.run(until: Date().addingTimeInterval(seconds))
+    }
+
+    func check(_ name: String, _ got: [String], _ expected: [String]) {
+        let ok = got == expected
+        if !ok { failures += 1 }
+        print("  [\(ok ? "PASS" : "FAIL")] \(name): \(got)\(ok ? "" : " expected \(expected)")")
+    }
+
+    func scenario(_ name: String, expect: [String], overEthernet: Bool = false, _ steps: (NetworkMonitor) -> Void) {
+        let monitor = NetworkMonitor(timing: timing)
+        var seen: [String] = []
+        monitor.onInternetStatusChanged = { change in
+            guard !change.overEthernet else { return }
+            seen.append(change.reachable ? "up" : (change.hasRoute ? "down/isp" : "down/local"))
+        }
+        monitor.onWiredChange = { change in
+            switch change {
+            case .lost: seen.append("wired lost")
+            case .restored: seen.append("wired restored")
+            }
+        }
+        monitor.simulateRoute(satisfied: true, overEthernet: overEthernet, internetAnswers: true)
+        wait(0.2)
+        steps(monitor)
+        check(name, seen, expect)
+    }
+
+    print("=== Outage self-test ===")
+    scenario("Switching networks, route gone briefly → nothing", expect: []) {
+        $0.simulateRoute(satisfied: false, internetAnswers: false); wait(0.15)
+        $0.simulateRoute(satisfied: true, internetAnswers: true); wait(0.8)
+    }
+    scenario("Route stays gone → one local loss, not the ISP", expect: ["down/local", "up"]) {
+        $0.simulateRoute(satisfied: false, internetAnswers: false); wait(0.8)
+        $0.simulateRoute(satisfied: true, internetAnswers: true); wait(0.3)
+    }
+    scenario("Internet stops answering on a working route → ISP", expect: ["down/isp", "up"]) {
+        $0.simulateInternet(answers: false); wait(0.6)
+        $0.simulateInternet(answers: true); wait(0.4)
+    }
+    scenario("Sleep, then WiFi slow to rejoin → nothing", expect: []) {
+        $0.systemWillSleep()
+        $0.simulateRoute(satisfied: false, internetAnswers: false); wait(0.6)
+        $0.systemDidWake(); wait(0.6)
+        $0.simulateRoute(satisfied: true, internetAnswers: true); wait(1.0)
+    }
+    scenario("Wake to no network → reported once settled", expect: ["down/local"]) {
+        $0.systemWillSleep()
+        $0.simulateRoute(satisfied: false, internetAnswers: false); wait(0.1)
+        $0.systemDidWake(); wait(1.5)
+    }
+    scenario("Ethernet cable pulled → reported at once", expect: ["wired lost", "wired restored"], overEthernet: true) {
+        $0.simulateRoute(satisfied: false, internetAnswers: false); wait(0.1)
+        $0.simulateRoute(satisfied: true, overEthernet: true, internetAnswers: true); wait(0.2)
+    }
+    scenario("Ethernet outage across sleep → reported again after wake", expect: ["wired lost", "wired lost"], overEthernet: true) {
+        $0.simulateRoute(satisfied: false, internetAnswers: false); wait(0.1)
+        $0.systemWillSleep(); wait(0.1)
+        $0.systemDidWake(); wait(1.5)
+    }
+
+    let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+    let pairs = WiFiEvent.outagePairs([
+        WiFiEvent(type: .disconnected, ssid: "Home", timestamp: t0),
+        WiFiEvent(type: .sleep, timestamp: t0.addingTimeInterval(20)),
+        WiFiEvent(type: .connected, ssid: "Home", timestamp: t0.addingTimeInterval(28_800)),
+    ])
+    check("Drop, then eight hours asleep → 20 seconds of downtime",
+          pairs.map { "\(Int($0.up?.timestamp.timeIntervalSince($0.down.timestamp) ?? -1))s" }, ["20s"])
+
+    print(failures == 0 ? "ALL PASS" : "\(failures) FAILURE(S)")
+}
+
 func runEthernetSelfTest() {
     var failures = 0
 
@@ -36,8 +125,8 @@ func runEthernetSelfTest() {
             case .restored: wired.append("restored")
             }
         }
-        monitor.onInternetStatusChanged = { reachable, overEthernet in
-            internet.append("\(reachable ? "up" : "down")\(overEthernet ? "/eth" : "")")
+        monitor.onInternetStatusChanged = { change in
+            internet.append("\(change.reachable ? "up" : "down")\(change.overEthernet ? "/eth" : "")")
         }
         for (satisfied, ethernet, probe) in steps {
             monitor.simulate(pathSatisfied: satisfied, overEthernet: ethernet, probeSucceeded: probe)

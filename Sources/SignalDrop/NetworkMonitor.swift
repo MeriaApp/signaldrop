@@ -22,24 +22,46 @@ final class NetworkMonitor {
     static let ethernetLabel = "Ethernet"
     static let ispOutageCause = "ISP outage suspected"
     static let linkLostCause = "Ethernet link lost"
+    static let noAccessCause = "WiFi connected, no network access"
+
+    /// A change in whether the internet answers.
+    struct InternetChange {
+        let reachable: Bool
+        /// The change is already reported as an Ethernet outage through
+        /// `onWiredChange`, so it shouldn't be alerted twice.
+        let overEthernet: Bool
+        /// The Mac has a working route, so a loss is beyond the local network.
+        let hasRoute: Bool
+        let since: Date
+    }
+
+    /// How long each judgment waits. A value so the self-test can run the
+    /// real logic quickly.
+    struct Timing {
+        /// Cadence while the internet answers.
+        var interval: TimeInterval = 30
+        /// Cadence on a hotspot or in Low Data Mode, to keep data use down.
+        var meteredInterval: TimeInterval = 120
+        /// Quick recheck after a single failure, before declaring an outage.
+        var retryInterval: TimeInterval = 5
+        /// Cadence while offline, so recovery is noticed promptly.
+        var offlineInterval: TimeInterval = 10
+        /// Joining or leaving a WiFi network drops the route for a moment.
+        /// Only a route that stays gone this long counts as losing the internet.
+        var routeLossGrace: TimeInterval = 5
+        /// After a full wake, WiFi can take over 20 seconds to rejoin.
+        var wakeGrace: TimeInterval = 30
+    }
 
     private enum Probe {
         static let url = URL(string: "https://captive.apple.com/hotspot-detect.html")!
         static let expectedBody = "Success"
         static let timeout: TimeInterval = 5
-        /// Cadence while the internet answers.
-        static let interval: TimeInterval = 30
-        /// Cadence on a hotspot or in Low Data Mode, to keep data use down.
-        static let meteredInterval: TimeInterval = 120
-        /// Quick recheck after a single failure, before declaring an outage.
-        static let retryInterval: TimeInterval = 5
-        /// Cadence while offline, so recovery is noticed promptly.
-        static let offlineInterval: TimeInterval = 10
         /// One lost request is noise; two in a row is an outage.
         static let failuresBeforeOffline = 2
-        /// After wake, WiFi needs a few seconds to rejoin before a failure means anything.
-        static let wakeGrace: TimeInterval = 10
     }
+
+    private let timing: Timing
 
     private let monitor = NWPathMonitor()
     private let queue = DispatchQueue(label: "com.signaldrop.network")
@@ -60,9 +82,7 @@ final class NetworkMonitor {
     /// active path uses WiFi or the path is unsatisfied.
     private(set) var activeNonWifiLabel: String?
 
-    /// `overEthernet` is true when the change is already reported as an
-    /// Ethernet outage through `onWiredChange`, so it shouldn't be alerted twice.
-    var onInternetStatusChanged: ((_ reachable: Bool, _ overEthernet: Bool) -> Void)?
+    var onInternetStatusChanged: ((InternetChange) -> Void)?
     var onActiveInterfaceChanged: ((String?) -> Void)?
     var onWiredChange: ((WiredChange) -> Void)?
 
@@ -73,6 +93,10 @@ final class NetworkMonitor {
     private var consecutiveFailures = 0
     private var probeTimer: DispatchSourceTimer?
     private var isPausedForSleep = false
+    /// After a wake, no loss is reported before this moment.
+    private var settlingUntil: Date?
+    /// When the current loss of route began; nil while there is a route.
+    private var routeLostAt: Date?
     /// Bumped on every path change so a probe started on the old path can't
     /// report into the new one.
     private var probeGeneration = 0
@@ -84,6 +108,13 @@ final class NetworkMonitor {
     /// Ethernet has carried the internet since the last baseline.
     private var ethernetTracked = false
     private var ethernetOutageOpen = false
+    /// The open Ethernet outage was cut short in the log by sleep, so it has to
+    /// be reported again if the Mac is still offline once awake.
+    private var ethernetOutageSpansSleep = false
+
+    init(timing: Timing = Timing()) {
+        self.timing = timing
+    }
 
     func start() {
         monitor.pathUpdateHandler = { [weak self] path in
@@ -106,6 +137,8 @@ final class NetworkMonitor {
         queue.async { [weak self] in
             guard let self else { return }
             self.isPausedForSleep = true
+            self.routeLostAt = nil
+            self.ethernetOutageSpansSleep = self.ethernetOutageOpen
             self.probeGeneration += 1
             self.probeTimer?.cancel()
             self.probeTimer = nil
@@ -121,15 +154,14 @@ final class NetworkMonitor {
             self.probeGeneration += 1
             self.consecutiveFailures = 0
             self.probeSucceeded = true
-            self.scheduleProbe(after: Probe.wakeGrace)
+            self.settlingUntil = Date().addingTimeInterval(self.timing.wakeGrace)
+            self.routeLostAt = self.pathSatisfied ? nil : Date()
+            self.scheduleProbe(after: self.timing.wakeGrace)
         }
     }
 
     private func handlePathUpdate(_ path: NWPath) {
         let label = Self.nonWifiLabel(for: path)
-        if path.status == .satisfied {
-            primaryIsEthernet = label == Self.ethernetLabel
-        }
         let prevLabel = activeNonWifiLabel
         activeNonWifiLabel = label
         if label != prevLabel {
@@ -138,8 +170,17 @@ final class NetworkMonitor {
             }
         }
 
-        pathSatisfied = path.status == .satisfied
-        pathMetered = path.isExpensive || path.isConstrained
+        judgeRoute(
+            satisfied: path.status == .satisfied,
+            overEthernet: label == Self.ethernetLabel,
+            metered: path.isExpensive || path.isConstrained
+        )
+    }
+
+    private func judgeRoute(satisfied: Bool, overEthernet: Bool, metered: Bool) {
+        if satisfied { primaryIsEthernet = overEthernet }
+        pathSatisfied = satisfied
+        pathMetered = metered
         probeGeneration += 1
         consecutiveFailures = 0
         // Assume a fresh path works until two probes say otherwise, so a
@@ -148,13 +189,25 @@ final class NetworkMonitor {
 
         guard !isPausedForSleep else { return }
 
+        let settling = max(0, settlingUntil?.timeIntervalSinceNow ?? 0)
         if pathSatisfied {
-            scheduleProbe(after: 0)
-        } else {
+            routeLostAt = nil
+            scheduleProbe(after: settling)
+            publishReachability()
+            return
+        }
+        routeLostAt = routeLostAt ?? Date()
+        if settling > 0 {
+            scheduleProbe(after: settling)
+        } else if ethernetTracked || ethernetOutageOpen {
+            // A pulled cable is an outage at once; the disconnect alert has
+            // its own hold for brief drops.
             probeTimer?.cancel()
             probeTimer = nil
+            publishReachability()
+        } else {
+            scheduleProbe(after: timing.routeLossGrace)
         }
-        publishReachability()
     }
 
     private func scheduleProbe(after delay: TimeInterval) {
@@ -172,6 +225,12 @@ final class NetworkMonitor {
             return
         }
         let generation = probeGeneration
+        #if DEBUG
+        if let simulatedInternetAnswers {
+            handleProbeResult(simulatedInternetAnswers, generation: generation)
+            return
+        }
+        #endif
         var request = URLRequest(url: Probe.url)
         request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
 
@@ -191,14 +250,14 @@ final class NetworkMonitor {
         if succeeded {
             consecutiveFailures = 0
             probeSucceeded = true
-            scheduleProbe(after: pathMetered ? Probe.meteredInterval : Probe.interval)
+            scheduleProbe(after: pathMetered ? timing.meteredInterval : timing.interval)
         } else {
             consecutiveFailures += 1
             if consecutiveFailures >= Probe.failuresBeforeOffline {
                 probeSucceeded = false
-                scheduleProbe(after: Probe.offlineInterval)
+                scheduleProbe(after: timing.offlineInterval)
             } else {
-                scheduleProbe(after: Probe.retryInterval)
+                scheduleProbe(after: timing.retryInterval)
             }
         }
         publishReachability()
@@ -213,8 +272,14 @@ final class NetworkMonitor {
         let overEthernet = wasOverEthernet || ethernetOutageOpen
         guard reachable != isInternetReachable else { return }
         isInternetReachable = reachable
+        let change = InternetChange(
+            reachable: reachable,
+            overEthernet: overEthernet,
+            hasRoute: pathSatisfied,
+            since: reachable ? Date() : (routeLostAt ?? Date())
+        )
         DispatchQueue.main.async {
-            self.onInternetStatusChanged?(reachable, overEthernet)
+            self.onInternetStatusChanged?(change)
         }
     }
 
@@ -224,8 +289,15 @@ final class NetworkMonitor {
     /// outage; it just stops Ethernet tracking until Ethernet carries it again.
     private func evaluateEthernet(online: Bool) {
         if ethernetOutageOpen {
-            guard online else { return }
+            guard online else {
+                if ethernetOutageSpansSleep {
+                    ethernetOutageSpansSleep = false
+                    publishWired(.lost(cause: pathSatisfied ? Self.ispOutageCause : Self.linkLostCause))
+                }
+                return
+            }
             ethernetOutageOpen = false
+            ethernetOutageSpansSleep = false
             ethernetTracked = primaryIsEthernet
             publishWired(.restored)
         } else if ethernetTracked {
@@ -241,6 +313,23 @@ final class NetworkMonitor {
     }
 
     #if DEBUG
+    /// When set, stands in for the connectivity request in a self-test.
+    private var simulatedInternetAnswers: Bool?
+
+    /// Feeds a route change through the same judgment and timers as a real
+    /// one, for `-outageSelfTest`.
+    func simulateRoute(satisfied: Bool, overEthernet: Bool = false, internetAnswers: Bool) {
+        queue.sync {
+            simulatedInternetAnswers = internetAnswers
+            judgeRoute(satisfied: satisfied, overEthernet: overEthernet, metered: false)
+        }
+    }
+
+    /// Changes whether the simulated internet answers, with the route unchanged.
+    func simulateInternet(answers: Bool) {
+        queue.sync { simulatedInternetAnswers = answers }
+    }
+
     /// Drives the reachability and Ethernet logic without a real network,
     /// for `-ethernetSelfTest`. `overEthernet` is ignored while unsatisfied,
     /// as a real unsatisfied path carries no interface.
