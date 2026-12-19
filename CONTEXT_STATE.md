@@ -499,3 +499,12 @@ Jesse: "if the claim is an important one, let's make sure we have it." Built it 
 - Madison reported SignalDrop quitting several times. Reply sent (Resend `01a0fd79-…`, delivered) asking them to update to 1.3 and send a `~/Library/Logs/DiagnosticReports/SignalDrop*` report if it recurs. Madison replied that 1.3 works fine on the Ethernet Mac mini, the first real-hardware report for the Ethernet path. Thread log: `customer-support/2026-09-23-madison-notifications-disabled.md`.
 - Before replying: the sandboxed 1.2.0 (9) archive build had run on Jesse's Mac for 2d 23h with no crash report.
 - **Still running on purpose:** the 1.3.0 (10) archive build, `build/SignalDrop-v1.3.0-b10.xcarchive/Products/Applications/SignalDrop.app`, as a soak in place of the 1.2.0 (9) build. Check it with `ls ~/Library/Logs/DiagnosticReports | grep -i signaldrop` (expect none). Stop it with `pkill -x SignalDrop`; `/Applications/SignalDrop.app` is still 1.0.2 (5), so install 1.3.0 from the App Store if a normal copy is wanted.
+
+### 2026-12-19 — 1.3.1 (11) staged in App Store Connect, not submitted
+
+- **Why:** Apple's new age-rating answers (due 2027-01-12) need a new version. Reading the app's own log (Sep 25 to Oct 2) for the sleep check showed 0 to 15 second "outages" at network switches, some labelled "ISP outage suspected", so 1.3.1 also fixes the record. Details in `CHANGELOG.md` and `RELEASE_LOG.md`.
+- **Checked:** `-outageSelfTest` 8/8, `-ethernetSelfTest` 8/8, `-reviewSelfTest` 7/7; both schemes build; the Release archive launched and its menu read correctly on WiFi; universal, same entitlements as build 10, privacy manifest in the bundle, no Sparkle. Conduct, metadata and IAP gates PASS.
+- **Not checked:** a real sleep and wake, a real network switch, real Ethernet. The Sep/Oct rows could not be matched to sleep times because `pmset -g log` only reached back to 2026-12-12.
+- **ASC:** version `528444fd-73e9-4213-8cd2-06fb88d9fb69`, build `85023afb-7543-4149-9529-ad31710268b4`, PREPARE_FOR_SUBMISSION, AFTER_APPROVAL. Age answers all No. Upload needs the ASC API key flags (`-authenticationKeyPath` etc.); without them `exportArchive` says "Failed to Use Accounts".
+
+**Next:** Jesse's go to submit. Re-run the conduct gate if its PASS is over 24 hours old.
