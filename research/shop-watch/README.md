@@ -2,7 +2,9 @@
 
 **Question:** should SignalDrop become a monthly service that tells a shop owner when the shop goes offline?
 
-**Result:** no build yet. At Cafe Meria the alert would have had nothing to say.
+**Status:** dropped by Jesse, 2026-12-19. No owner conversations.
+
+**Result:** not built. At Cafe Meria the alert would have had nothing to say.
 
 - `shop_watch.py` replayed 56,766 check-ins from 6 kiosks, 2026-12-12 to 12-19: 0 outages. The longest quiet spell
   was 99 seconds, at 1:31 a.m. on 12-17. Its self-test catches planted 10-minute outages.

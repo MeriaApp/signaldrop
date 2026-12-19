@@ -514,4 +514,4 @@ Jesse: "if the claim is an important one, let's make sure we have it." Built it 
 - 1.3.1 (11) submitted on Jesse's go, review submission `7c8b9801-a21c-42ef-8a39-c6a2bbd1c6e2`, WAITING_FOR_REVIEW, releases on approval.
 - 14 sales since 2026-09-01 (about $53 proceeds). Idea: a monthly "is my shop online?" service. The café replay found 0 outages in 8 days; see `research/shop-watch/README.md`.
 
-**Next:** five owner conversations decide whether it gets built. Nothing was changed in Order June.
+**Closed:** Jesse dropped the idea the same day. Nothing was changed in Order June. Next here: close the age-rating item once 1.3.1 is live.
