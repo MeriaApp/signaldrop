@@ -508,3 +508,10 @@ Jesse: "if the claim is an important one, let's make sure we have it." Built it 
 - **ASC:** version `528444fd-73e9-4213-8cd2-06fb88d9fb69`, build `85023afb-7543-4149-9529-ad31710268b4`, PREPARE_FOR_SUBMISSION, AFTER_APPROVAL. Age answers all No. Upload needs the ASC API key flags (`-authenticationKeyPath` etc.); without them `exportArchive` says "Failed to Use Accounts".
 
 **Next:** Jesse's go to submit. Re-run the conduct gate if its PASS is over 24 hours old.
+
+### 2026-12-19 — 1.3.1 submitted; shop-alert idea tested at the café
+
+- 1.3.1 (11) submitted on Jesse's go, review submission `7c8b9801-a21c-42ef-8a39-c6a2bbd1c6e2`, WAITING_FOR_REVIEW, releases on approval.
+- 14 sales since 2026-09-01 (about $53 proceeds). Idea: a monthly "is my shop online?" service. The café replay found 0 outages in 8 days; see `research/shop-watch/README.md`.
+
+**Next:** five owner conversations decide whether it gets built. Nothing was changed in Order June.
